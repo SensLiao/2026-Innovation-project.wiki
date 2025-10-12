@@ -1,328 +1,192 @@
-````md
-# SOMA Segmentation ↔ Chatbot ↔ ReportPanel — Integration Notes (v2)
 
-本说明文档以 **Markdown 源码** 形式提供，记录了 `SegmentationPage` 与 `ReportPanel` 之间的**数据流**、**约束**、**按钮与方法契约**以及**故障排查**。实现细节完全贴合你之前的代码（包含：仅用“新增点”运行模型、前/后景点位、object-contain 叠加、Analyse 工作流、聊天前置门禁、导出覆盖图等）。
-
+## Segmentation.jsx
+--
+ 
+### 组件标识
+- **文件名**：`Segmentation.jsx`
+- **职责一句话**：`医疗影像分割主页面，串联图像上传、模型运行、掩码管理、聊天问答与报告生成全流程`
+ 
 ---
-
-## 1) 组件职责与“唯一真相”状态（SegmentationPage）
-
-**SegmentationPage** 持有分割与聊天/报告的所有“唯一真相”状态（canonical state）：
-
-```ts
-// —— 分割产物 —— //
-uploadedImage: string | null             // dataURL，用于预览与叠加
-origImSize: [number, number]             // [H, W] 原图尺寸（naturalWidth/Height）
-imageEmbeddings: number[]                // /api/load_model 返回
-embeddingsDims: number[]                 // /api/load_model 返回（如 [1,256,16,16]）
-
-clickPoints: Array<{x:number, y:number}> // 归一化到图像矩形 [0..1]（仅限图像区域）
-pointLabels: number[]                     // 1=前景(蓝点)、0=背景(红点)
-lastRunIndex: number                      // “新增点”的分界索引（上次 run 后的位置）
-
-maskOutput: number[] | Float32Array | null // 展示用平铺掩码（长度=H*W）
-maskDims: [number, number] | null          // [H, W] 对应 maskOutput
-maskInput: number[] | null                 // 低分辨率 logits（refine 用）
-hasMaskInput: [0] | [1]
-lowResStack: number[][]                    // 细化历史（可选）
-
-// —— 交互模式 —— //
-mode: "foreground" | "background"         // 决定后续点击点的标签 (1/0)
-tool: "point" | "box" | "everything"      // 当前工具（后端目前只支持 point）
-
-// —— 聊天 / 报告 —— //
-reportText: string
-question: string
-messages: Array<{ role: "user" | "assistant"; text: string }>
-isAnalysisTriggered: boolean
-activeTab: "segmentation" | "report"
-
-// —— 其它 —— //
-isRunning: boolean
-fileName: string | null
-````
-
-**核心约束（Guards）**
-
-* `sendMessage()` 在满足 `imageEmbeddings.length > 0 && isAnalysisTriggered === true` 之前**禁止发送**。
-* `runModel()` 必须有**新增点**：
-
-  * 若 `clickPoints.slice(lastRunIndex).length === 0` → 弹窗提示“请先添加新的点再运行模型”。
-  * 仅把**新增点/标签**发往 `/api/run_model`（细化 refine）。
-  * 如果任一**新增前景点**落在当前掩码**外部** → 切换为 **recompute**（但依旧**只**发送新增点；同时 `mask_input=null`）。
-* 点击点**只允许在图像区域内**（object-contain 计算的图像矩形），超出不采集。
-* 点位颜色：**前景(1)=蓝点**，**背景(0)=红点**；点位在多次运行后**持续显示**（历史可视保留）。
-
+ 
+### Inputs（props）
+ 
+\| 名称 \| 类型 \| 必填 \| 说明 \|
+\|------\|------\|:---:\|------\|
+\| — \| — \| — \| 页面作为顶层路由组件，所有状态自管，无父级 props \|
+ 
+> 页面引用了 `Header`、`ReportPanel`、`SegmentationActionsBar` 等子组件，并负责向它们下发所需 props。
+ 
 ---
-
-## 2) 生命周期：上传 → Embedding → 打点 → Run Model → Analyse
-
-### 2.1 上传/拖拽
-
-* 文件输入：`accept="image/png,image/jpeg"`（只接收 PNG/JPEG）。
-* 选择/拖拽后：
-
-  1. 转为 dataURL → `uploadedImage`；
-  2. `POST /api/load_model` with `FormData{ image: File }`；
-  3. 保存 `imageEmbeddings`, `embeddingsDims`；
-  4. `origImSize` 延迟读取（离屏 `<img>`），首次运行/导出时保证拿到。
-
-### 2.2 打点（只在图像区域）
-
-* `handleContainerClick(e)`：
-
-  * 计算 dropzone 内**图像矩形**（object-contain），限制点击命中区域；
-  * 命中后把点击位置**归一化**到图像矩形 `[0..1]`；
-  * `mode==="foreground"` → `label=1`（蓝点）；`mode==="background"` → `label=0`（红点）；
-  * 以小圆点叠在图像上，**前景蓝 / 背景红**。
-
-### 2.3 Run Model（仅新增点）
-
-**请求体**（仅包含 “新增点”）：
-
-```ts
-POST /api/run_model
-{
-  image_embeddings: number[],
-  embedding_dims: number[],
-  point_coords: Array<[x:number, y:number]>, // 新增点，映射到原图像素空间
-  point_labels: number[],                    // 新增标签
-  mask_input: number[] | null,               // 细化时提供，重算时为 null
-  has_mask_input: [1] | [0],
-  orig_im_size: [H:number, W:number],
-  hint_type: "point"
-}
-```
-
-**返回体**：
-
+ 
+### Outputs（回调事件）
+ 
+\| 名称 \| 签名 \| 触发时机 \| 期望返回 \|
+\|------\|------\|---------\|----------\|
+\| — \| — \| — \| 页面直接消费用户交互与副作用，不向外派发事件 \|
+ 
+---
+ 
+### 传递给子组件的关键 props
+ 
+\| 子组件 \| Prop 名称 \| 类型 / 签名 \| 说明 \|
+\|--------\|-----------\|--------------\|------\|
+\| `SegmentationActionsBar` \| `isRunning` \| `boolean` \| 控制主按钮禁用与旋转动画 \|
+\|  \| `disabled` \| `boolean` \| 当没有图片或正在运行时禁用整条工具栏 \|
+\|  \| `counts` \| `{ points:number, newPoints:number } \\| undefined` \| 已选点及本轮新增点数，驱动 UI badge \|
+\|  \| `labels` \| `{ run:string, undo:string, nextMask:string, reset:string }` \| 工具栏按钮文案 \|
+\|  \| `onRunModel` \| `() => Promise<void>` \| 触发 `runModel`，封装 API 请求与遮罩更新 \|
+\|  \| `onUndoPoints` \| `() => void` \| 回退最近一次新增点 \|
+\|  \| `onStartNextMask` \| `() => void` \| 将当前掩码入栈并创建新掩码草稿 \|
+\|  \| `onResetImage` \| `() => void` \| 清空所有点、掩码及画布状态 \|
+\| `ReportPanel` \| `reportText` \| `string` \| 当前报告正文 \|
+\|  \| `onChangeText` \| `(text:string) => void` \| 更新报告文本的回调 \|
+\|  \| `model` \| `string` \| 当前所选报告模型名 \|
+\|  \| `onChangeModel` \| `(model:string) => void` \| 切换模型并更新下拉 \|
+\|  \| `samples` \| `{ medical:string, formal:string }` \| 医学/正式两种示例文本 \|
+\|  \| `uploadedImage` \| `string \\| null` \| 上传的影像 dataURL，用于 ROI 预览 \|
+\|  \| `masks` \| `Array<{ mask:number[]\\|TypedArray, maskDims:[number,number], visible:boolean, color?:string, name?:string }>` \| 掩码堆栈（按顺序渲染叠加） \|
+\|  \| `origImSize` \| `[number, number] \\| null` \| 原图高宽，供画布缩放计算 \|
+ 
+---
+ 
+### 外部依赖（可选）
+- **样式**：Tailwind CSS + `patient.css` 自定义布局与分割画布样式。
+- **图标**：`lucide-react`（Eye / EyeOff / Trash2 / ChevronDown 等）。
+- **网络**：`axios` 访问本地后端 `load_model`、`run_model`、`medical_report_*` 接口。
+- **文件/图像工具**：原生 `FileReader`、`Image`、`canvas` API。
+- **内部组件**：`Header`、`ReportPanel`、`SegmentationActionsBar`。
+ 
+---
+ 
+### 视觉/交互约束（摘要）
+- 页面背景为蓝色渐变，核心内容置于白色卡片；运行模型时遮罩 + 旋转图标标示 loading。
+- 左列是图像交互区：拖拽/点击上传文件；在画布上添加点提示；支持掩码可见性切换、删除、重命名、导出 PNG；提供折叠面板容纳多掩码。
+- `SegmentationActionsBar` 固定在图像下方：主按钮触发模型推理，`…` 菜单列出撤销点 / 下一掩码 / 重置图像。
+- 右列为报告与问答：包含 `ReportPanel` 编辑器、快捷示例填充、模型切换、聊天信息流，以及后续问答的输入框。
+- Tab 切换 `Segmentation` / `Report`：切换至 `Segmentation` 时会触发一次重绘以保证画布尺寸正确。
+ 
+---
+ 
+### 内部状态（节选）
+- **基础状态**：`fileName`、`uploadedImage`、`isRunning`、`model`、`mode`（前景/背景）、`tool`（仅 point）。
+- **点 & 掩码**：`clickPoints`、`pointLabels`、`lastRunIndex`、`masks`、`currentMaskIndex`、`maskListOpen`、`maskColors`。
+- **画布引用**：`dropZoneRef`、`imgElRef`、`canvasRef`、`redrawTick`，搭配 window resize 事件保证绘制正确。
+- **报告/聊天**：`reportText`、`messages`、`isAnalysisTriggered`、`question` 等，用于驱动右侧面板。
+ 
+---
+ 
+### 主要副作用 & 方法
+- `useEffect` 监听窗口尺寸及 Tab 切换，触发 `redrawTick` 让子元素重绘。
+- `handleFile`：读取上传文件 → 预览 → 请求 `/api/load_model` 获取 embeddings。
+- `runModel`：收集新增点、构造请求体调用 `/api/run_model`，成功后将掩码写入 `masks` 并记录 `lastRunIndex`。
+- `handleGenerateReport` / `handleRefineReport`：分别调用 `/api/medical_report_init`、`/api/medical_report_rein` 生成或补充报告。
+- `handleExportComposite`：将当前叠加结果导出为 PNG。
+- 聊天相关方法负责维护 `messages` 队列与 `isAnalysisTriggered` 状态。
+ 
+---
+ 
+### Data Shapes
+ 
+#### POST `http://localhost:3000/api/load_model`
+上传表单：`FormData { image: File }` → 响应 `{ image_embeddings:number[], embedding_dims:number[] }`。
+ 
+#### POST `http://localhost:3000/api/run_model`
 ```json
 {
-  "masks": number[],                 // 平铺掩码，长度 = H*W
-  "masks_shape": [ ..., H, W ],      // 末两维是 H、W
-  "low_res_masks": number[] | null,
-  "low_res_masks_shape": [ ..., h, w ] | null
+"image_embeddings": number[],
+"embedding_dims": number[],
+"point_coords": Array<[number, number]>,
+"point_labels": number[],
+"mask_input": number[] \| null,
+"has_mask_input": [0] \| [1],
+"orig_im_size": [number, number],
+"hint_type": "point"
 }
 ```
-
-**Refine vs Recompute**：
-
-* 默认 `wantRefine = !!maskInput && hasMaskInput[0] === 1`；
-* 若任一**新增前景点**落在当前掩码**之外** → `wantRefine = false`（重算，`mask_input=null`）；
-* `mask_input` 必须是**平方长度**（如 64×64, 256×256），否则不要传（避免 ORT Resize 报错）。
-
-成功后：
-
-* 更新 `maskOutput`, `maskDims`；如果返回 `low_res_masks` → `maskInput=low_res_masks; hasMaskInput=[1]; lowResStack.push(low_res_masks)`；
-* `lastRunIndex = clickPoints.length`（推进分界）。
-
-### 2.4 Analyse（生成叠加图并初始化报告）
-
-* `handleAnalysis()` 使用：
-
-```ts
-composeOverlayPNG({
-  imageEl: imgElRef.current,       // 已加载的 <img>
-  mask: maskOutput,                // 数组/TypedArray，长度 = H*W
-  maskDims: [H, W],                // 与 mask 匹配
-  overlayColor: "#1E90FF",
-  overlayOpacity: 0.6,
-  scale_factor: 0.6,
-  export_quality: 0.8
-})
-```
-
-* 得到 `Blob` → `dataURL`，`POST /api/medical_report_init { final_image }`；
-* 成功后：`reportText = res.report; activeTab="report"; isAnalysisTriggered = true`。
-
-### 2.5 导出覆盖图（PNG）
-
-* `handleExportOverlay()` 也基于 `composeOverlayPNG()`，但 `scale_factor:1, export_quality:1`，下载文件名形如 `overlay_YYYY-MM-DDTHH-MM-SS.png`。
-
----
-
-## 3) 聊天前置门禁与流程
-
-### 3.1 `sendMessage()`
-
-**门禁**：
-
-* `imageEmbeddings.length > 0`
-* `isAnalysisTriggered === true`
-
-流程：
-
-1. 压入用户消息 + 占位助理消息 `{ role:"assistant", text:"loading" }`；
-2. `POST /api/medical_report_rein { userMessage }`；
-3. 以返回内容替换占位消息；`isRunning=false`。
-
-### 3.2 渲染规则
-
-* `messages.length === 0` → 展示默认对话样例；
-* 任一助理消息 `text === "loading"` → 渲染省略号“…”直至被替换。
-
----
-
-## 4) ReportPanel — Prop 合同与 ROI 叠加渲染
-
-**Segmentation → ReportPanel Props**（保持简洁、权责清晰）：
-
-```ts
-type ReportPanelProps = {
-  reportText: string
-  onChangeText: (t: string) => void
-  model: string
-  onChangeModel?: (m: string) => void
-  samples?: { medical: string; formal: string }
-
-  // 用于 ROI 预览画布叠加
-  uploadedImage?: string | null
-  maskOutput?: number[] | Float32Array | null
-  maskDims?: [number, number] | null
-  origImSize?: [number, number] | null
-}
-```
-
-**ROI 叠加渲染**：
-
-* `useEffect` 监听 `uploadedImage`, `maskOutput`, `maskDims`, `origImSize`，每次按**object-contain** 计算 `(drawW, drawH, offsetX, offsetY)`：
-
-  * 先绘制原图，再把 `maskOutput` 转换到临时 canvas，再以**最近邻**缩放绘制到 `drawW × drawH`，叠加在 ROI 画布上（DodgerBlue 60% 透明），与分割视图一致；
-  * DPR 适配，并在窗口 resize 时重绘。
-
-**Toolbar 功能**（已实现）：
-
-* **Edit**：切换报告 `readOnly`，进入编辑时自动 focus；
-* **Save**：写入 `localStorage`（`soma_report_last`，并追加到 `soma_report_history`）；
-* **Download**：下载 `.txt`（附带模型、生成时间、掩码元信息 + 正文）；
-* **Duplicate**：拷贝报告到系统剪贴板（失败回退 `prompt`）；
-* **Print/PDF**：新开窗口，嵌入 ROI 画布的 PNG 和报告文本，触发 `window.print()`（可另存为 PDF）；
-* **View JSON**：展开/收起精简 JSON 元数据（不内嵌完整 base64 图片/掩码以保持轻量）。
-
----
-
-## 5) 关键工具函数 & 点击区域计算
-
-### 5.1 `composeOverlayPNG`（Analyse & Export 共用）
-
-```ts
-type ComposeArgs = {
-  imageEl: HTMLImageElement            // 必须已加载
-  mask: number[] | Float32Array        // 长度 = mH*mW
-  maskDims: [number, number]           // [mH, mW]
-  overlayColor?: string                // 默认 "#FF4D4F"
-  overlayOpacity?: number              // 0..1，默认 0.35
-  scale_factor?: number                // 0..1，下采样导出，默认 0.8
-  export_quality?: number              // 0..1，默认 0.8
-}
-→ Promise<Blob>                         // 优先 webp → jpeg → png
-```
-
-* 校验 `mask.length === mH * mW`；
-* 以原图像素尺寸绘制底图，再最近邻放大叠加掩码；可按需下采样导出。
-
-### 5.2 `getImageRect`（点击命中测试 & 叠加绘制）
-
-```ts
-function getImageRect(
-  containerW: number,
-  containerH: number,
-  naturalW: number,
-  naturalH: number
-): { drawW:number; drawH:number; offsetX:number; offsetY:number }
-```
-
-* 计算具有 `object-contain` 语义的绘制矩形（用于点击 & 画布叠加），点击点坐标需先转为该矩形内的相对坐标，再归一化。
-
----
-
-## 6) 后端接口契约（最小版本）
-
-### `/api/load_model`
-
-**请求**：`multipart/form-data`，字段 `image: File`
-**返回**：
-
+响应：`{ masks:number[], masks_shape:number[], low_res_masks:number[] \| null, low_res_masks_shape:number[] \| null }`
+ 
+#### POST `http://localhost:3000/api/medical_report_init`
 ```json
-{
-  "image_embeddings": [ ... ],
-  "embedding_dims": [1, 256, 16, 16]
-}
+{ "final_image": string }
 ```
-
-### `/api/run_model`
-
-**请求**：见 §2.3
-**返回**：
-
+响应：`{ report:string }`
+ 
+#### POST `http://localhost:3000/api/medical_report_rein`
 ```json
-{
-  "masks": [ ... ],
-  "masks_shape": [*, H, W],
-  "low_res_masks": [ ... ] | null,
-  "low_res_masks_shape": [*, h, w] | null
-}
+{ "userMessage": string }
 ```
-
-### `/api/medical_report_init`
-
-**请求**：
-
-```json
-{ "final_image": "data:image/png;base64,..." }
-```
-
-**返回**：
-
-```json
-{ "report": "..." }
-```
-
-### `/api/medical_report_rein`
-
-**请求**：
-
-```json
-{ "userMessage": "..." }
-```
-
-**返回**：
-
-```json
-{ "reply": "..." }
-```
-
+响应：`{ reply:string }`
+ 
 ---
-
-## 7) 视觉语义与一致性
-
-* **点位颜色**：前景=**蓝**（label=1），背景=**红**（label=0）；历史点位**保留**呈现；
-* **掩码颜色**：**DodgerBlue**，60% 透明；分割视图 & 报告视图保持一致；
-* **点击区域**：严格限制在**图像矩形**内（基于 object-contain 计算），避免误点触发。
-
+ 
+## ReportPanel.jsx
+ 
+### 组件标识
+- **文件名**：`ReportPanel.jsx`
+- **职责一句话**：`展示与编辑自动生成的医疗报告，并提供 ROI 预览、PDF 导出、复制、示例填充等工具`
+ 
 ---
-
-## 8) 故障排查要点
-
-* `/api/run_model` 报 **Resize/Scale** 错：
-
-  * 确保 `orig_im_size=[H,W]` 为**正整数**；
-  * `mask_input` 要么是 **null**，要么是**平方长度**数组（64×64、256×256 …）；
-  * `point_coords` 应为**原图像素空间**整数；
-* `sendMessage` 无响应：检查 `isAnalysisTriggered === true`；
-* 导出失败：确认 `imgElRef.current`、`maskOutput`、`maskDims` 均已准备好。
-
+ 
+### Inputs（props）
+ 
+\| 名称 \| 类型 \| 必填 \| 说明 \|
+\|------\|------\|:---:\|------\|
+\| `reportText` \| `string` \| 是 \| 当前报告正文内容 \|
+\| `onChangeText` \| `(text:string) => void` \| 是 \| 编辑模式下更新报告文本 \|
+\| `model` \| `string` \| 是 \| 显示在报告头部的模型名称 \|
+\| `onChangeModel` \| `(model:string) => void` \| 否 \| 模型下拉选择改变时触发 \|
+\| `samples` \| `{ medical:string, formal:string }` \| 否 \| 医学风格与正式风格的示例文本按钮 \|
+\| `uploadedImage` \| `string \\| null` \| 否 \| dataURL，ROI 预览中的原始图像 \|
+\| `masks` \| `Array<{ mask:number[]\\|TypedArray, maskDims:[number,number], visible:boolean, color?:string, name?:string }>` \| 否 \| 掩码列表，用于 ROI 叠加 \|
+\| `origImSize` \| `[number, number] \\| null` \| 否 \| 原始图像高宽，ROI 画布缩放参考 \|
+ 
 ---
-
-## 9) 后续扩展（Hook 位）
-
-* 工具 `"box"`：加框选交互，传 `hint_type:"box"` & `box_coords`；
-* 多掩码：返回多头时增加“掩码索引”选择或合并策略；
-* 报告自动保存（防抖）到 `localStorage`；
-* 导出时附带 RLE/PNG 掩码以便溯源；
-* 分割视图支持缩放/拖拽（注意命中测试坐标的换算）。
-
+ 
+### Outputs（回调事件）
+ 
+\| 名称 \| 签名 \| 触发时机 \| 期望返回 \|
+\|------\|------\|---------\|----------\|
+\| `onChangeText` \| `(text:string) => void` \| 报告 `textarea` 输入时调用 \| — \|
+\| `onChangeModel` \| `(model:string) => void` \| 模型选择下拉更新时调用 \| — \|
+ 
+> 组件内部按钮（下载、复制、导出 PDF、查看 JSON 等）直接消费 DOM / Canvas，无额外外抛事件；若需接管可在外层包裹新的回调。
+ 
 ---
-
-```
-```
+ 
+### 外部依赖（可选）
+- **样式**：Tailwind CSS（容器、排版、按钮）。
+- **图标**：`lucide-react`（Edit3 / Save / Download / Copy / Printer / Code2）。
+- **导出**：`html2canvas`、`jspdf` 用于截图并生成 PDF。
+ 
+---
+ 
+### 视觉/交互约束（摘要）
+- 顶部 `ReportToolbar` 以水平按钮列呈现操作，窄屏时可横向滚动；编辑/保存切换会聚焦文本域。
+- 报告正文可在编辑与只读模式切换，保存时序列化 `{ model, timestamp, text }` 到控制台并展示提示。
+- ROI 预览区固定高度（`h-[250px]`），根据 `origImSize` 计算缩放比例，叠加所有 `visible` 的掩码并应用 60% alpha。
+- 右上角示例按钮快速填充 `samples` 文本；复制/下载/PDF 功能基于当前 DOM/Canvas 渲染结果。
+- “View JSON” 打开模态显示带格式的报告 JSON 字符串；`showJSON` 状态控制遮罩与 Esc/点击关闭。
+ 
+---
+ 
+### 内部状态 & 引用
+- `isEditing`：控制文本域是否可编辑。
+- `showJSON`：控制 JSON 模态可见。
+- `textAreaRef`、`hostRef`、`canvasRef`：分别引用文本域、ROI 容器与画布以便焦点与绘制管理。
+ 
+---
+ 
+### 主要方法
+- `handleEdit` / `handleSave`：切换编辑态并在保存时打印序列化报告（可接入真实 API）。
+- `handleDownload`：使用 `html2canvas` 截图 ROI 预览区并触发 PNG 下载。
+- `handleDuplicate`：将报告文本写入剪贴板。
+- `handlePrint`：结合 `jsPDF` 与 `html2canvas` 生成纵向 A4 PDF。
+- `handleViewJSON`：打开 JSON 模态；同时提供关闭按钮与 Esc 监听。
+- `useEffect`：根据 `uploadedImage`、`masks`、`origImSize` 重绘 ROI 叠加画布，并在窗口 resize 时刷新。
+ 
+---
+ 
+### Data Shapes
+- **保存序列化**：`{ model:string, timestamp:string, text:string }`。
+- **ROI 绘制**：`masks` 中每项需包含 `maskDims:[H,W]` 与与之匹配的 `mask` 线性数组（>0.5 视为填充）。
+- **PDF 元数据**：导出时生成 `{ fileName: "medical-report-${ts}.pdf" }`（文件名含时间戳）。
