@@ -1,7 +1,4 @@
 # Segmentation.jsx & ReportPanel.jsx — I/O Specs (Optimized)
-
-> 面向单文件/组件的**输入输出与数据形状**说明。仅关注核心交互与接口格式，便于联调与维护。
-
 ---
 
 ## Segmentation.jsx
