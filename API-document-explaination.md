@@ -1,192 +1,231 @@
+<html>
+<body>
+<!--StartFragment--><html><head></head><body><pre><code class="language-md"># Segmentation.jsx &amp; ReportPanel.jsx — I/O Specs (Optimized)
+
+&gt; 面向单文件/组件的**输入输出与数据形状**说明。仅关注核心交互与接口格式，便于联调与维护。
+
+---
 
 ## Segmentation.jsx
---
- 
+
 ### 组件标识
 - **文件名**：`Segmentation.jsx`
-- **职责一句话**：`医疗影像分割主页面，串联图像上传、模型运行、掩码管理、聊天问答与报告生成全流程`
- 
----
- 
+- **职责**：医疗影像分割主页面，串联**上传 → 运行模型 → 掩码管理 → Analyse → 聊天/报告**全流程。
+
 ### Inputs（props）
- 
-\| 名称 \| 类型 \| 必填 \| 说明 \|
-\|------\|------\|:---:\|------\|
-\| — \| — \| — \| 页面作为顶层路由组件，所有状态自管，无父级 props \|
- 
-> 页面引用了 `Header`、`ReportPanel`、`SegmentationActionsBar` 等子组件，并负责向它们下发所需 props。
- 
----
- 
+- 顶层路由页面：**无外部 props**（自管理全部状态）。
+- 页面向子组件（如 `Header`、`ReportPanel`、`SegmentationActionsBar`）**下发 props**（见下节）。
+
 ### Outputs（回调事件）
- 
-\| 名称 \| 签名 \| 触发时机 \| 期望返回 \|
-\|------\|------\|---------\|----------\|
-\| — \| — \| — \| 页面直接消费用户交互与副作用，不向外派发事件 \|
- 
----
- 
+- 顶层页面：**不向外派发事件**（内部消费用户交互与副作用）。
+
 ### 传递给子组件的关键 props
- 
-\| 子组件 \| Prop 名称 \| 类型 / 签名 \| 说明 \|
-\|--------\|-----------\|--------------\|------\|
-\| `SegmentationActionsBar` \| `isRunning` \| `boolean` \| 控制主按钮禁用与旋转动画 \|
-\|  \| `disabled` \| `boolean` \| 当没有图片或正在运行时禁用整条工具栏 \|
-\|  \| `counts` \| `{ points:number, newPoints:number } \\| undefined` \| 已选点及本轮新增点数，驱动 UI badge \|
-\|  \| `labels` \| `{ run:string, undo:string, nextMask:string, reset:string }` \| 工具栏按钮文案 \|
-\|  \| `onRunModel` \| `() => Promise<void>` \| 触发 `runModel`，封装 API 请求与遮罩更新 \|
-\|  \| `onUndoPoints` \| `() => void` \| 回退最近一次新增点 \|
-\|  \| `onStartNextMask` \| `() => void` \| 将当前掩码入栈并创建新掩码草稿 \|
-\|  \| `onResetImage` \| `() => void` \| 清空所有点、掩码及画布状态 \|
-\| `ReportPanel` \| `reportText` \| `string` \| 当前报告正文 \|
-\|  \| `onChangeText` \| `(text:string) => void` \| 更新报告文本的回调 \|
-\|  \| `model` \| `string` \| 当前所选报告模型名 \|
-\|  \| `onChangeModel` \| `(model:string) => void` \| 切换模型并更新下拉 \|
-\|  \| `samples` \| `{ medical:string, formal:string }` \| 医学/正式两种示例文本 \|
-\|  \| `uploadedImage` \| `string \\| null` \| 上传的影像 dataURL，用于 ROI 预览 \|
-\|  \| `masks` \| `Array<{ mask:number[]\\|TypedArray, maskDims:[number,number], visible:boolean, color?:string, name?:string }>` \| 掩码堆栈（按顺序渲染叠加） \|
-\|  \| `origImSize` \| `[number, number] \\| null` \| 原图高宽，供画布缩放计算 \|
- 
----
- 
-### 外部依赖（可选）
-- **样式**：Tailwind CSS + `patient.css` 自定义布局与分割画布样式。
-- **图标**：`lucide-react`（Eye / EyeOff / Trash2 / ChevronDown 等）。
-- **网络**：`axios` 访问本地后端 `load_model`、`run_model`、`medical_report_*` 接口。
-- **文件/图像工具**：原生 `FileReader`、`Image`、`canvas` API。
-- **内部组件**：`Header`、`ReportPanel`、`SegmentationActionsBar`。
- 
----
- 
+
+| 子组件 | Prop 名称 | 类型 / 签名 | 说明 |
+|---|---|---|---|
+| `SegmentationActionsBar` | `isRunning` | `boolean` | 控制主按钮禁用与旋转 |
+|  | `disabled` | `boolean` | 无图/运行中禁用整条工具栏 |
+|  | `counts` | `{ points:number, newPoints:number } \| undefined` | 已选点/本轮新增点（驱动徽标） |
+|  | `labels` | `{ run:string, undo:string, nextMask:string, reset:string }` | 工具栏按钮文案 |
+|  | `onRunModel` | `() =&gt; Promise&lt;void&gt;` | 触发 `runModel`（封装请求与掩码更新） |
+|  | `onUndoPoints` | `() =&gt; void` | 撤回最近新增点 |
+|  | `onStartNextMask` | `() =&gt; void` | 当前掩码入栈，新建下一掩码草稿 |
+|  | `onResetImage` | `() =&gt; void` | 清空点、掩码及画布状态 |
+| `ReportPanel` | `reportText` | `string` | 报告正文 |
+|  | `onChangeText` | `(text:string) =&gt; void` | 更新报告文本 |
+|  | `model` | `string` | 报告模型名 |
+|  | `onChangeModel` | `(model:string) =&gt; void` | 切换模型 |
+|  | `samples` | `{ medical:string, formal:string }` | 示例文本 |
+|  | `uploadedImage` | `string \| null` | 影像 dataURL（ROI 预览） |
+|  | `masks` | `Array&lt;{ mask:number[]\|TypedArray; maskDims:[number,number]; visible:boolean; color?:string; name?:string }&gt;` | 掩码堆栈（顺序叠加） |
+|  | `origImSize` | `[number, number] \| null` | 原图高宽（缩放参考） |
+
+### 外部依赖（摘要）
+- **样式**：Tailwind CSS、`patient.css`
+- **图标**：`lucide-react`（Eye / EyeOff / Trash2 / ChevronDown …）
+- **网络**：`axios`（`/api/load_model`、`/api/run_model`、`/api/medical_report_*`）
+- **图像/文件**：`FileReader`、`Image`、`canvas`
+
 ### 视觉/交互约束（摘要）
-- 页面背景为蓝色渐变，核心内容置于白色卡片；运行模型时遮罩 + 旋转图标标示 loading。
-- 左列是图像交互区：拖拽/点击上传文件；在画布上添加点提示；支持掩码可见性切换、删除、重命名、导出 PNG；提供折叠面板容纳多掩码。
-- `SegmentationActionsBar` 固定在图像下方：主按钮触发模型推理，`…` 菜单列出撤销点 / 下一掩码 / 重置图像。
-- 右列为报告与问答：包含 `ReportPanel` 编辑器、快捷示例填充、模型切换、聊天信息流，以及后续问答的输入框。
-- Tab 切换 `Segmentation` / `Report`：切换至 `Segmentation` 时会触发一次重绘以保证画布尺寸正确。
- 
----
- 
+- 左列：图像交互区（拖拽/点击上传、加点、掩码可见/删除/重命名、导出 PNG、多掩码折叠面板）。
+- 图像下方：`SegmentationActionsBar`（主按钮 + `…` 溢出菜单：撤销点/下一掩码/重置）。
+- 右列：报告与问答（`ReportPanel` 编辑器、示例填充、模型切换、消息流与输入框）。
+- 切换 Tab（Segmentation/Report）时触发重绘，保证画布尺寸正确。
+- 运行中显示遮罩与旋转图标。
+
 ### 内部状态（节选）
-- **基础状态**：`fileName`、`uploadedImage`、`isRunning`、`model`、`mode`（前景/背景）、`tool`（仅 point）。
-- **点 & 掩码**：`clickPoints`、`pointLabels`、`lastRunIndex`、`masks`、`currentMaskIndex`、`maskListOpen`、`maskColors`。
-- **画布引用**：`dropZoneRef`、`imgElRef`、`canvasRef`、`redrawTick`，搭配 window resize 事件保证绘制正确。
-- **报告/聊天**：`reportText`、`messages`、`isAnalysisTriggered`、`question` 等，用于驱动右侧面板。
- 
----
- 
-### 主要副作用 & 方法
-- `useEffect` 监听窗口尺寸及 Tab 切换，触发 `redrawTick` 让子元素重绘。
-- `handleFile`：读取上传文件 → 预览 → 请求 `/api/load_model` 获取 embeddings。
-- `runModel`：收集新增点、构造请求体调用 `/api/run_model`，成功后将掩码写入 `masks` 并记录 `lastRunIndex`。
-- `handleGenerateReport` / `handleRefineReport`：分别调用 `/api/medical_report_init`、`/api/medical_report_rein` 生成或补充报告。
-- `handleExportComposite`：将当前叠加结果导出为 PNG。
-- 聊天相关方法负责维护 `messages` 队列与 `isAnalysisTriggered` 状态。
- 
----
- 
+- 基础：`fileName`、`uploadedImage`、`isRunning`、`model`、`mode`（前景/背景）、`tool`（point）
+- 点 &amp; 掩码：`clickPoints`、`pointLabels`、`lastRunIndex`、`masks`、`currentMaskIndex`、`maskListOpen`、`maskColors`
+- 引用：`dropZoneRef`、`imgElRef`、`canvasRef`、`redrawTick`
+- 报告/聊天：`reportText`、`messages`、`isAnalysisTriggered`、`question`
+
+### 主要副作用 &amp; 方法
+- `useEffect`：监听窗口尺寸/Tab 切换 → `redrawTick` 触发重绘
+- `handleFile`：读取文件 → 预览 → `POST /api/load_model` 取 embeddings
+- `runModel`：收集**新增点** → `POST /api/run_model` → 写入掩码、推进 `lastRunIndex`
+- `handleGenerateReport` / `handleRefineReport`：`POST /api/medical_report_init` / `…_rein`
+- `handleExportComposite`：导出当前叠加 PNG
+- 聊天：维护 `messages` 队列与 `isAnalysisTriggered`
+
 ### Data Shapes
- 
-#### POST `http://localhost:3000/api/load_model`
-上传表单：`FormData { image: File }` → 响应 `{ image_embeddings:number[], embedding_dims:number[] }`。
- 
-#### POST `http://localhost:3000/api/run_model`
-```json
-{
-"image_embeddings": number[],
-"embedding_dims": number[],
-"point_coords": Array<[number, number]>,
-"point_labels": number[],
-"mask_input": number[] \| null,
-"has_mask_input": [0] \| [1],
-"orig_im_size": [number, number],
-"hint_type": "point"
+
+#### `POST http://localhost:3000/api/load_model`
+- **请求**：`FormData { image: File }`
+- **响应**
+  ```json
+  { "image_embeddings": [/* number */], "embedding_dims": [/* n,c,h,w */] }
+</code></pre>
+<h4><code inline="">POST http://localhost:3000/api/run_model</code></h4>
+<ul>
+<li>
+<p><strong>请求</strong></p>
+<pre><code class="language-json">{
+  "image_embeddings": [/* number */],
+  "embedding_dims": [/* n,c,h,w */],
+  "point_coords": [[/* x */, /* y */]],
+  "point_labels": [/* 0|1 */],
+  "mask_input": null,
+  "has_mask_input": [0],
+  "orig_im_size": [/* H */, /* W */],
+  "hint_type": "point"
 }
-```
-响应：`{ masks:number[], masks_shape:number[], low_res_masks:number[] \| null, low_res_masks_shape:number[] \| null }`
- 
-#### POST `http://localhost:3000/api/medical_report_init`
-```json
-{ "final_image": string }
-```
-响应：`{ report:string }`
- 
-#### POST `http://localhost:3000/api/medical_report_rein`
-```json
-{ "userMessage": string }
-```
-响应：`{ reply:string }`
- 
----
- 
-## ReportPanel.jsx
- 
-### 组件标识
-- **文件名**：`ReportPanel.jsx`
-- **职责一句话**：`展示与编辑自动生成的医疗报告，并提供 ROI 预览、PDF 导出、复制、示例填充等工具`
- 
----
- 
-### Inputs（props）
- 
-\| 名称 \| 类型 \| 必填 \| 说明 \|
-\|------\|------\|:---:\|------\|
-\| `reportText` \| `string` \| 是 \| 当前报告正文内容 \|
-\| `onChangeText` \| `(text:string) => void` \| 是 \| 编辑模式下更新报告文本 \|
-\| `model` \| `string` \| 是 \| 显示在报告头部的模型名称 \|
-\| `onChangeModel` \| `(model:string) => void` \| 否 \| 模型下拉选择改变时触发 \|
-\| `samples` \| `{ medical:string, formal:string }` \| 否 \| 医学风格与正式风格的示例文本按钮 \|
-\| `uploadedImage` \| `string \\| null` \| 否 \| dataURL，ROI 预览中的原始图像 \|
-\| `masks` \| `Array<{ mask:number[]\\|TypedArray, maskDims:[number,number], visible:boolean, color?:string, name?:string }>` \| 否 \| 掩码列表，用于 ROI 叠加 \|
-\| `origImSize` \| `[number, number] \\| null` \| 否 \| 原始图像高宽，ROI 画布缩放参考 \|
- 
----
- 
-### Outputs（回调事件）
- 
-\| 名称 \| 签名 \| 触发时机 \| 期望返回 \|
-\|------\|------\|---------\|----------\|
-\| `onChangeText` \| `(text:string) => void` \| 报告 `textarea` 输入时调用 \| — \|
-\| `onChangeModel` \| `(model:string) => void` \| 模型选择下拉更新时调用 \| — \|
- 
-> 组件内部按钮（下载、复制、导出 PDF、查看 JSON 等）直接消费 DOM / Canvas，无额外外抛事件；若需接管可在外层包裹新的回调。
- 
----
- 
-### 外部依赖（可选）
-- **样式**：Tailwind CSS（容器、排版、按钮）。
-- **图标**：`lucide-react`（Edit3 / Save / Download / Copy / Printer / Code2）。
-- **导出**：`html2canvas`、`jspdf` 用于截图并生成 PDF。
- 
----
- 
-### 视觉/交互约束（摘要）
-- 顶部 `ReportToolbar` 以水平按钮列呈现操作，窄屏时可横向滚动；编辑/保存切换会聚焦文本域。
-- 报告正文可在编辑与只读模式切换，保存时序列化 `{ model, timestamp, text }` 到控制台并展示提示。
-- ROI 预览区固定高度（`h-[250px]`），根据 `origImSize` 计算缩放比例，叠加所有 `visible` 的掩码并应用 60% alpha。
-- 右上角示例按钮快速填充 `samples` 文本；复制/下载/PDF 功能基于当前 DOM/Canvas 渲染结果。
-- “View JSON” 打开模态显示带格式的报告 JSON 字符串；`showJSON` 状态控制遮罩与 Esc/点击关闭。
- 
----
- 
-### 内部状态 & 引用
-- `isEditing`：控制文本域是否可编辑。
-- `showJSON`：控制 JSON 模态可见。
-- `textAreaRef`、`hostRef`、`canvasRef`：分别引用文本域、ROI 容器与画布以便焦点与绘制管理。
- 
----
- 
-### 主要方法
-- `handleEdit` / `handleSave`：切换编辑态并在保存时打印序列化报告（可接入真实 API）。
-- `handleDownload`：使用 `html2canvas` 截图 ROI 预览区并触发 PNG 下载。
-- `handleDuplicate`：将报告文本写入剪贴板。
-- `handlePrint`：结合 `jsPDF` 与 `html2canvas` 生成纵向 A4 PDF。
-- `handleViewJSON`：打开 JSON 模态；同时提供关闭按钮与 Esc 监听。
-- `useEffect`：根据 `uploadedImage`、`masks`、`origImSize` 重绘 ROI 叠加画布，并在窗口 resize 时刷新。
- 
----
- 
-### Data Shapes
-- **保存序列化**：`{ model:string, timestamp:string, text:string }`。
-- **ROI 绘制**：`masks` 中每项需包含 `maskDims:[H,W]` 与与之匹配的 `mask` 线性数组（>0.5 视为填充）。
-- **PDF 元数据**：导出时生成 `{ fileName: "medical-report-${ts}.pdf" }`（文件名含时间戳）。
+</code></pre>
+</li>
+<li>
+<p><strong>响应</strong></p>
+<pre><code class="language-json">{
+  "masks": [/* number */],
+  "masks_shape": [/* ..., H, W */],
+  "low_res_masks": [/* number */],
+  "low_res_masks_shape": [/* ..., h, w */]
+}
+</code></pre>
+</li>
+</ul>
+<h4><code inline="">POST http://localhost:3000/api/medical_report_init</code></h4>
+<ul>
+<li>
+<p><strong>请求</strong></p>
+<pre><code class="language-json">{ "final_image": "data:image/png;base64,..." }
+</code></pre>
+</li>
+<li>
+<p><strong>响应</strong></p>
+<pre><code class="language-json">{ "report": "..." }
+</code></pre>
+</li>
+</ul>
+<h4><code inline="">POST http://localhost:3000/api/medical_report_rein</code></h4>
+<ul>
+<li>
+<p><strong>请求</strong></p>
+<pre><code class="language-json">{ "userMessage": "..." }
+</code></pre>
+</li>
+<li>
+<p><strong>响应</strong></p>
+<pre><code class="language-json">{ "reply": "..." }
+</code></pre>
+</li>
+</ul>
+<hr>
+<h2>ReportPanel.jsx</h2>
+<h3>组件标识</h3>
+<ul>
+<li>
+<p><strong>文件名</strong>：<code inline="">ReportPanel.jsx</code></p>
+</li>
+<li>
+<p><strong>职责</strong>：展示/编辑自动生成的医疗报告，提供 ROI 叠加预览、复制/下载/PDF、示例填充等。</p>
+</li>
+</ul>
+<h3>Inputs（props）</h3>
+
+名称 | 类型 | 必填 | 说明
+-- | -- | -- | --
+reportText | string | 是 | 报告正文
+onChangeText | (text:string) => void | 是 | 文本更新回调
+model | string | 是 | 模型名称
+onChangeModel | (model:string) => void | 否 | 切换模型
+samples | { medical:string, formal:string } | 否 | 示例文本
+uploadedImage | string \| null | 否 | ROI 预览原图（dataURL）
+masks | Array<{ mask:number[]\|TypedArray; maskDims:[number,number]; visible:boolean; color?:string; name?:string }> | 否 | 叠加掩码
+origImSize | [number, number] \| null | 否 | 原图高宽（缩放参考）
+
+
+<blockquote>
+<p>内部操作（下载、复制、PDF、查看 JSON）<strong>直接消费 DOM/Canvas</strong>；若需上抛事件，可在外层包裹代理。</p>
+</blockquote>
+<h3>外部依赖（摘要）</h3>
+<ul>
+<li>
+<p><strong>样式</strong>：Tailwind</p>
+</li>
+<li>
+<p><strong>图标</strong>：<code inline="">lucide-react</code>（Edit3 / Save / Download / Copy / Printer / Code2）</p>
+</li>
+<li>
+<p><strong>导出</strong>：<code inline="">html2canvas</code>、<code inline="">jspdf</code></p>
+</li>
+</ul>
+<h3>视觉/交互约束（摘要）</h3>
+<ul>
+<li>
+<p>顶部工具栏水平排列，窄屏可横向滚动；编辑/保存自动聚焦。</p>
+</li>
+<li>
+<p>ROI 预览固定高（约 <code inline="">h-[250px]</code>），按 <code inline="">origImSize</code> 计算缩放；对所有 <code inline="">visible</code> 掩码以 60% alpha 叠加。</p>
+</li>
+<li>
+<p>示例按钮一键填充 <code inline="">samples</code>；复制/下载/PDF 基于当前渲染结果。</p>
+</li>
+<li>
+<p>“View JSON” 以模态展示，支持 <code inline="">Esc</code>/点击遮罩关闭。</p>
+</li>
+</ul>
+<h3>内部状态 &amp; 引用</h3>
+<ul>
+<li>
+<p><code inline="">isEditing</code>（编辑态）、<code inline="">showJSON</code>（JSON 模态）</p>
+</li>
+<li>
+<p><code inline="">textAreaRef</code>、<code inline="">hostRef</code>、<code inline="">canvasRef</code>（焦点与绘制管理）</p>
+</li>
+</ul>
+<h3>主要方法</h3>
+<ul>
+<li>
+<p><code inline="">handleEdit</code> / <code inline="">handleSave</code>：切换编辑态并在保存时序列化 <code inline="">{ model, timestamp, text }</code></p>
+</li>
+<li>
+<p><code inline="">handleDownload</code>：<code inline="">html2canvas</code> 截图 ROI → PNG 下载</p>
+</li>
+<li>
+<p><code inline="">handleDuplicate</code>：复制报告文本到剪贴板</p>
+</li>
+<li>
+<p><code inline="">handlePrint</code>：<code inline="">html2canvas</code> + <code inline="">jsPDF</code> 生成 A4 纵向 PDF</p>
+</li>
+<li>
+<p><code inline="">handleViewJSON</code>：打开/关闭 JSON 模态</p>
+</li>
+<li>
+<p><code inline="">useEffect</code>：监听 <code inline="">uploadedImage/masks/origImSize</code> 与窗口 <code inline="">resize</code> 以重绘 ROI</p>
+</li>
+</ul>
+<h3>Data Shapes</h3>
+<ul>
+<li>
+<p><strong>保存序列化</strong>：<code inline="">{ model:string, timestamp:string, text:string }</code></p>
+</li>
+<li>
+<p><strong>ROI 绘制</strong>：<code inline="">maskDims:[H,W]</code> 与匹配长度的线性 <code inline="">mask</code>（阈值 &gt;0.5 视为填充）</p>
+</li>
+<li>
+<p><strong>PDF 元数据</strong>：<code inline="">{ fileName: "medical-report-&lt;ISO_DATE&gt;.pdf" }</code></p>
+</li>
+</ul>
+<pre><code>::contentReference[oaicite:0]{index=0}
+</code></pre></body></html><!--EndFragment-->
+</body>
+</html>
